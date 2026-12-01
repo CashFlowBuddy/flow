@@ -11,6 +11,16 @@ import { auth } from '../../lib/auth';
 import { promises as fs } from 'fs';
 import { join } from 'path';
 
+/** Absolute path of the local avatar upload directory. */
+const AVATAR_DIR = join(process.cwd(), 'uploads', 'avatars');
+
+/**
+ * A locally-uploaded image is always a flat UUID filename under
+ * /uploads/avatars (see users.controller.ts). Must match the pattern in
+ * UpdateUserDto — kept in sync by the dto's comment.
+ */
+const LOCAL_IMAGE_URL_PATTERN = /^\/uploads\/avatars\/[A-Za-z0-9._-]+$/;
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -285,15 +295,23 @@ export class UsersService {
       },
     });
 
-    if (existingUser.image?.startsWith('/uploads/avatars/')) {
-      const oldFilePath = join(
-        process.cwd(),
-        existingUser.image.replace(/^\//, ''),
-      );
-      try {
-        await fs.unlink(oldFilePath);
-      } catch {
-        // Ignore missing files and keep API response successful.
+    if (
+      existingUser.image &&
+      LOCAL_IMAGE_URL_PATTERN.test(existingUser.image)
+    ) {
+      // Only unlink files that match the safe local avatar pattern; the
+      // resolved path is additionally pinned inside the uploads directory
+      // so a poisoned DB value can never reach the filesystem.
+      const oldFileName = existingUser.image.split('/').pop()!;
+      if (oldFileName && oldFileName !== '.' && oldFileName !== '..') {
+        const oldFilePath = join(AVATAR_DIR, oldFileName);
+        if (oldFilePath.startsWith(AVATAR_DIR + '/')) {
+          try {
+            await fs.unlink(oldFilePath);
+          } catch {
+            // Ignore missing files and keep API response successful.
+          }
+        }
       }
     }
 

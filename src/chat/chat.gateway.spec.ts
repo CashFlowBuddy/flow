@@ -113,18 +113,56 @@ describe('ChatGateway', () => {
     expect(roomEmitter.emit).toHaveBeenCalledWith('newMessage', { id: 'm1' });
   });
 
-  it('handleTyping should notify other room participants', () => {
+  it('handleTyping should notify other room participants', async () => {
     socket.data.userId = 'u1';
     socket.data.userName = 'Alice';
+    chatService.isUserInRoom.mockResolvedValue(true);
     const roomEmitter = { emit: jest.fn() };
     socket.to.mockReturnValue(roomEmitter);
 
-    gateway.handleTyping(socket, { chatRoomId: 'room-1', isTyping: true });
+    await gateway.handleTyping(socket, { chatRoomId: 'room-1', isTyping: true });
 
     expect(roomEmitter.emit).toHaveBeenCalledWith('userTyping', {
       userId: 'u1',
       userName: 'Alice',
       isTyping: true,
     });
+  });
+
+  it('handleTyping should not broadcast to rooms the user is not in', async () => {
+    socket.data.userId = 'u1';
+    socket.data.userName = 'Alice';
+    chatService.isUserInRoom.mockResolvedValue(false);
+
+    await gateway.handleTyping(socket, { chatRoomId: 'room-1', isTyping: true });
+
+    expect(socket.to).not.toHaveBeenCalled();
+  });
+
+  it('handleSendMessage should enforce the per-user rate limit', async () => {
+    socket.data.userId = 'u1';
+    chatService.isUserInRoom.mockResolvedValue(true);
+    chatService.saveMessage.mockResolvedValue({ id: 'm1' });
+
+    const roomEmitter = { emit: jest.fn() };
+    (gateway.server.to as jest.Mock).mockReturnValue(roomEmitter);
+
+    for (let i = 0; i < 30; i++) {
+      await gateway.handleSendMessage(socket, {
+        chatRoomId: 'room-1',
+        content: 'spam',
+      });
+    }
+
+    const callsBefore = roomEmitter.emit.mock.calls.length;
+    await gateway.handleSendMessage(socket, {
+      chatRoomId: 'room-1',
+      content: 'spam',
+    });
+
+    expect(socket.emit).toHaveBeenCalledWith('error', {
+      message: 'Too many messages, slow down',
+    });
+    expect(roomEmitter.emit.mock.calls.length).toBe(callsBefore);
   });
 });

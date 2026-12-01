@@ -41,7 +41,31 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   /** userId -> connected socket ids (presence tracking for push gating). */
   private onlineUsers = new Map<string, Set<string>>();
 
+  /** userId -> timestamps of sendMessage events in the current window. */
+  private sendTimestamps = new Map<string, number[]>();
+  private static readonly SEND_WINDOW_MS = 60_000;
+  private static readonly SEND_LIMIT = 30;
+
   constructor(private readonly chatService: ChatService) {}
+
+  /**
+   * Simple per-user fixed-window rate limit for websocket messages.
+   * The HTTP ThrottlerGuard only covers REST requests, so without this a
+   * client could stream unbounded sendMessage events.
+   */
+  private allowSend(userId: string): boolean {
+    const now = Date.now();
+    const stamps = (this.sendTimestamps.get(userId) ?? []).filter(
+      (t) => now - t < ChatGateway.SEND_WINDOW_MS,
+    );
+    if (stamps.length >= ChatGateway.SEND_LIMIT) {
+      this.sendTimestamps.set(userId, stamps);
+      return false;
+    }
+    stamps.push(now);
+    this.sendTimestamps.set(userId, stamps);
+    return true;
+  }
 
   async handleConnection(client: AuthenticatedSocket) {
     // Expose the auth promise immediately so early events (joinRoom can race
@@ -113,6 +137,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       sockets.delete(client.id);
       if (sockets.size === 0) {
         this.onlineUsers.delete(client.data.userId);
+        this.sendTimestamps.delete(client.data.userId);
       }
     }
     this.logger.log(`Client disconnected: ${client.id}`);
@@ -209,6 +234,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
+    if (!this.allowSend(userId)) {
+      client.emit('error', { message: 'Too many messages, slow down' });
+      return;
+    }
+
     const message = await this.chatService.saveMessage(
       dto.chatRoomId,
       userId,
@@ -263,13 +293,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('typing')
-  handleTyping(
+  async handleTyping(
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() dto: TypingDto,
   ) {
-    if (!client.data?.userId) return;
+    const userId = await this.resolveUserId(client);
+    if (!userId) return;
+    // Presence is only broadcast inside rooms the user actually belongs to —
+    // without this check any authenticated user could spoof "X is typing…"
+    // into rooms they are not a member of.
+    const allowed = await this.chatService.isUserInRoom(dto.chatRoomId, userId);
+    if (!allowed) return;
     client.to(dto.chatRoomId).emit('userTyping', {
-      userId: client.data.userId,
+      userId,
       userName: client.data.userName,
       isTyping: dto.isTyping,
     });

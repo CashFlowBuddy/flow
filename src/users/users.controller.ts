@@ -27,12 +27,13 @@ import { AuditService } from '../audit/audit.service';
 import { UserEntity } from './entities/user.entity';
 import { OptionalAuth, Session } from '@thallesp/nestjs-better-auth';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import { randomUUID } from 'crypto';
-import { extname, join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { join } from 'path';
+import { promises as fs } from 'fs';
 import { ImageOptimizerService } from '../pictures/image-optimizer.service';
 import { ChatGateway } from '../chat/chat.gateway';
+import { detectImageExtension } from '../common/image-validation';
 
 @ApiTags('Users')
 @Controller('users')
@@ -154,18 +155,12 @@ export class UsersController {
   @Post(':id/avatar')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          const uploadDir = join(process.cwd(), 'uploads', 'avatars');
-          if (!existsSync(uploadDir)) {
-            mkdirSync(uploadDir, { recursive: true });
-          }
-          cb(null, uploadDir);
-        },
-        filename: (_req, file, cb) => {
-          cb(null, `${randomUUID()}${extname(file.originalname)}`);
-        },
-      }),
+      // In-memory storage so the magic bytes can be validated before the
+      // file touches the disk. The extension is derived from the detected
+      // content, never from the client-supplied filename. Note: file.buffer
+      // is only populated after the stream completes, so content validation
+      // happens in the handler body below — fileFilter only sees headers.
+      storage: memoryStorage(),
       fileFilter: (_req, file, cb) => {
         if (!file.mimetype.startsWith('image/')) {
           cb(new BadRequestException('Only image files are allowed'), false);
@@ -202,11 +197,26 @@ export class UsersController {
       throw new BadRequestException('file is required');
     }
 
-    const imageUrl = `/uploads/avatars/${file.filename}`;
+    // Validate the actual content before persisting anything. file.buffer is
+    // fully populated here (memoryStorage completes the stream before the
+    // handler runs); the extension comes from the detected content, never
+    // from the client.
+    const ext = detectImageExtension(file.buffer);
+    if (!ext) {
+      throw new BadRequestException(
+        'File content is not a supported image format',
+      );
+    }
+    const filename = `${randomUUID()}${ext}`;
+    const uploadDir = join(process.cwd(), 'uploads', 'avatars');
+    await fs.mkdir(uploadDir, { recursive: true });
+    await fs.writeFile(join(uploadDir, filename), file.buffer);
+
+    const imageUrl = `/uploads/avatars/${filename}`;
 
     const result = await this.usersService.uploadAvatar(id, session.user.id, imageUrl);
     void this.imageOptimizer.resizeInPlace(
-      join(process.cwd(), 'uploads', 'avatars', file.filename),
+      join(uploadDir, filename),
       512,
     );
     return result;

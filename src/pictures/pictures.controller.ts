@@ -26,10 +26,11 @@ import { CreatePictureDto } from './dto/create-picture.dto';
 import { PictureEntity } from './entities/picture.entity';
 import { AllowAnonymous, Session } from '@thallesp/nestjs-better-auth';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import { randomUUID } from 'crypto';
-import { extname, join } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { join } from 'path';
+import { promises as fs } from 'fs';
+import { detectImageExtension } from '../common/image-validation';
 
 @ApiTags('Pictures')
 @Controller('pictures')
@@ -42,18 +43,12 @@ export class PicturesController {
   @Post()
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          const uploadDir = join(process.cwd(), 'uploads', 'listings');
-          if (!existsSync(uploadDir)) {
-            mkdirSync(uploadDir, { recursive: true });
-          }
-          cb(null, uploadDir);
-        },
-        filename: (_req, file, cb) => {
-          cb(null, `${randomUUID()}${extname(file.originalname)}`);
-        },
-      }),
+      // In-memory storage so the magic bytes can be validated before the
+      // file touches the disk. The extension is derived from the detected
+      // content, never from the client-supplied filename. Note: file.buffer
+      // is only populated after the stream completes, so content validation
+      // happens in the handler body below — fileFilter only sees headers.
+      storage: memoryStorage(),
       fileFilter: (_req, file, cb) => {
         if (!file.mimetype.startsWith('image/')) {
           cb(new BadRequestException('Only image files are allowed'), false);
@@ -95,12 +90,28 @@ export class PicturesController {
     if (!file) {
       throw new BadRequestException('file is required');
     }
-    const url = `/uploads/listings/${file.filename}`;
+
+    // Validate the actual content before persisting anything. file.buffer is
+    // fully populated here (memoryStorage completes the stream before the
+    // handler runs); the extension comes from the detected content, never
+    // from the client.
+    const ext = detectImageExtension(file.buffer);
+    if (!ext) {
+      throw new BadRequestException(
+        'File content is not a supported image format',
+      );
+    }
+    const filename = `${randomUUID()}${ext}`;
+    const uploadDir = join(process.cwd(), 'uploads', 'listings');
+    await fs.mkdir(uploadDir, { recursive: true });
+    await fs.writeFile(join(uploadDir, filename), file.buffer);
+
+    const url = `/uploads/listings/${filename}`;
     const result = await this.picturesService.create({ url, listingId }, session.user.id);
 
     // Downscale in the background — the response never waits for it
     void this.imageOptimizer.resizeInPlace(
-      join(process.cwd(), 'uploads', 'listings', file.filename),
+      join(uploadDir, filename),
       1600,
     );
 

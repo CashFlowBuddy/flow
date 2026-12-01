@@ -202,6 +202,24 @@ export class ListingsService {
     });
     if (!listing) throw new NotFoundException('Listing not found');
 
+    // Non-public statuses are only visible to their owner (drafts, pending
+    // review) and admins (moderation states) — anyone else gets a plain 404.
+    const publicStatuses = ['AVAILABLE', 'FROZEN', 'SOLD'];
+    if (!publicStatuses.includes(listing.status)) {
+      const isOwner = userId !== undefined && userId === listing.userId;
+      let isAdmin = false;
+      if (userId && !isOwner) {
+        const requester = await this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { role: true },
+        });
+        isAdmin = requester?.role === 'ADMIN';
+      }
+      if (!isOwner && !isAdmin) {
+        throw new NotFoundException('Listing not found');
+      }
+    }
+
     // Fire-and-forget view counter (never blocks the response)
     void this.prisma.listing
       .update({ where: { id: listing.id }, data: { viewCount: { increment: 1 } } })
@@ -310,6 +328,18 @@ export class ListingsService {
           'Only admins can change listings from archived status',
         );
       }
+      // Moderation/terminal states are admin-controlled: owners may flip
+      // between AVAILABLE and DRAFT (unpublish), but FROZEN is a moderation
+      // action and SOLD should only happen through the accepted-offer flow.
+      if (
+        !isAdmin &&
+        (dto.status === 'FROZEN' ||
+          (dto.status === 'SOLD' && listing.status !== 'SOLD'))
+      ) {
+        throw new ForbiddenException(
+          'Only admins can set listings to frozen or sold',
+        );
+      }
     }
 
     const dataToUpdate: Record<string, any> = {};
@@ -356,7 +386,10 @@ export class ListingsService {
     }
 
     if (dto.status) dataToUpdate.status = dto.status;
-    if (typeof dto.statusReason === 'string') {
+    // statusReason is the admin moderation note; owners must not be able to
+    // write (or erase) it — otherwise "removed by moderation" text can be
+    // spoofed and real admin notes silently overwritten.
+    if (typeof dto.statusReason === 'string' && isAdmin) {
       dataToUpdate.statusReason = dto.statusReason;
     }
 

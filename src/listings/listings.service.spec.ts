@@ -28,6 +28,9 @@ describe('ListingsService', () => {
         count: jest.fn(),
         delete: jest.fn(),
       },
+      user: {
+        findUnique: jest.fn(),
+      },
       $transaction: jest.fn(),
     };
     categories = {
@@ -102,6 +105,8 @@ describe('ListingsService', () => {
     prisma.listing.findFirst.mockResolvedValue({
       id: 'l1',
       title: 'x',
+      userId: 'u1',
+      status: 'AVAILABLE',
       savedBy: [{ id: 'u1' }],
       _count: { savedBy: 3 },
     });
@@ -111,6 +116,8 @@ describe('ListingsService', () => {
     expect(result).toEqual({
       id: 'l1',
       title: 'x',
+      userId: 'u1',
+      status: 'AVAILABLE',
       isSaved: true,
       watchersCount: 3,
       acceptedOfferPrice: null,
@@ -121,12 +128,20 @@ describe('ListingsService', () => {
     prisma.listing.findFirst.mockResolvedValue({
       id: 'l1',
       title: 'x',
+      userId: 'u1',
+      status: 'AVAILABLE',
       _count: { savedBy: 7 },
     });
 
     const result = await service.findOne('l1');
 
-    expect(result).toEqual({ id: 'l1', title: 'x', watchersCount: 7 });
+    expect(result).toEqual({
+      id: 'l1',
+      title: 'x',
+      userId: 'u1',
+      status: 'AVAILABLE',
+      watchersCount: 7,
+    });
     expect(prisma.listing.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'l1' } }),
     );
@@ -136,6 +151,8 @@ describe('ListingsService', () => {
     prisma.listing.findFirst.mockResolvedValue({
       id: 'l1',
       title: 'x',
+      userId: 'buyer1',
+      status: 'AVAILABLE',
       savedBy: [],
       offers: [{ amount: 80, respondedAt: new Date() }],
       _count: { savedBy: 1 },
@@ -145,6 +162,47 @@ describe('ListingsService', () => {
 
     expect(result.acceptedOfferPrice).toBe(80);
     expect(result.isSaved).toBe(false);
+  });
+
+  it('findOne should hide non-public listings from non-owner users', async () => {
+    prisma.listing.findFirst.mockResolvedValue({
+      id: 'l1',
+      userId: 'owner',
+      status: 'DRAFT',
+      _count: { savedBy: 0 },
+    });
+    prisma.user.findUnique.mockResolvedValue({ role: 'USER' });
+
+    await expect(service.findOne('l1', 'stranger')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('findOne should let admins view non-public listings', async () => {
+    prisma.listing.findFirst.mockResolvedValue({
+      id: 'l1',
+      userId: 'owner',
+      status: 'PENDING',
+      _count: { savedBy: 0 },
+    });
+    prisma.user.findUnique.mockResolvedValue({ role: 'ADMIN' });
+
+    const result = await service.findOne('l1', 'admin1');
+    expect(result.id).toBe('l1');
+  });
+
+  it('findOne should let the owner view their own draft', async () => {
+    prisma.listing.findFirst.mockResolvedValue({
+      id: 'l1',
+      userId: 'u1',
+      status: 'DRAFT',
+      savedBy: [],
+      _count: { savedBy: 0 },
+    });
+
+    const result = await service.findOne('l1', 'u1');
+    expect(result.id).toBe('l1');
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it('renew should bump createdAt for the owner of an active listing', async () => {

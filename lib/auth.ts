@@ -25,7 +25,6 @@ export const auth = betterAuth({
   }),
   plugins: [
     expo(),
-    nextCookies(),
     openAPI(),
     admin({
       // The app's own role field uses uppercase values (USER/ADMIN);
@@ -39,6 +38,7 @@ export const auth = betterAuth({
       adminRoles: ["ADMIN"],
       defaultRole: "USER",
     }),
+    nextCookies(),
   ],
   user: {
     additionalFields: {

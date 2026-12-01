@@ -13,7 +13,11 @@ export class ImageOptimizerService {
   async resizeInPlace(filePath: string, maxSize: number): Promise<void> {
     try {
       const original = await fs.readFile(filePath);
-      const resized = await sharp(original)
+      const resized = await sharp(original, {
+        // Cap the decoded pixel count: a small crafted PNG could otherwise
+        // expand to ~1 GB of RGBA memory during resize (decompression bomb).
+        limitInputPixels: 100 * 1024 * 1024,
+      })
         .rotate()
         .resize(maxSize, maxSize, {
           fit: 'inside',
