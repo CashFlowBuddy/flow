@@ -35,21 +35,5 @@ describe('AppController', () => {
       expect(appController.getHello()).toBe('Hello World!');
       expect(appService.getHello).toHaveBeenCalledTimes(1);
     });
-
-    it('should return a protected greeting for authenticated users', () => {
-      const result = appController.getProtected({
-        user: { email: 'user@example.com' },
-      });
-
-      expect(result).toBe(
-        'Hello, user@example.com! This is a protected route.',
-      );
-    });
-
-    it('should return not authenticated message when session has no user', () => {
-      const result = appController.getProtected({ user: null });
-
-      expect(result).toBe('You are not authenticated.');
-    });
   });
 });

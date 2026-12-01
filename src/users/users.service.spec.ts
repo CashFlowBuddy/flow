@@ -11,9 +11,19 @@ jest.mock('fs', () => ({
   },
 }));
 
+jest.mock('../../lib/auth', () => ({
+  auth: {
+    api: {
+      banUser: jest.fn().mockResolvedValue({ user: { id: 'u1' } }),
+      unbanUser: jest.fn().mockResolvedValue({ user: { id: 'u1' } }),
+    },
+  },
+}));
+
 describe('UsersService', () => {
   let service: UsersService;
   let prisma: any;
+  let audit: any;
 
   beforeEach(() => {
     prisma = {
@@ -23,9 +33,16 @@ describe('UsersService', () => {
         update: jest.fn(),
         delete: jest.fn(),
       },
+      listing: {
+        updateMany: jest.fn().mockResolvedValue({ count: 3 }),
+      },
+    };
+    audit = {
+      record: jest.fn().mockResolvedValue(undefined),
+      list: jest.fn().mockResolvedValue([]),
     };
 
-    service = new UsersService(prisma);
+    service = new UsersService(prisma, audit);
   });
 
   it('findAll should call prisma with expected select', async () => {

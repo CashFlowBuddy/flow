@@ -10,10 +10,19 @@ export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Post('expo-push-token')
-  @ApiOperation({ summary: 'Register or refresh an Expo push token for the authenticated user' })
+  @ApiOperation({
+    summary:
+      'Register or refresh an Expo push token for the authenticated user',
+  })
   @ApiResponse({ status: 201, description: 'Push token registered' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  registerExpoPushToken(@Session() session, @Body() dto: RegisterExpoPushTokenDto) {
-    return this.notificationsService.registerExpoPushToken(session.user.id, dto);
+  registerExpoPushToken(
+    @Session() session,
+    @Body() dto: RegisterExpoPushTokenDto,
+  ) {
+    return this.notificationsService.registerExpoPushToken(
+      session.user.id,
+      dto,
+    );
   }
 }

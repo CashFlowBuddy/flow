@@ -15,4 +15,9 @@ export class UpdateListingDto extends PartialType(CreateListingDto) {
   @IsOptional()
   @IsEnum(StatusEnum)
   status?: StatusEnum;
+
+  @ApiPropertyOptional({ example: 'Item not as described' })
+  @IsOptional()
+  @IsString()
+  statusReason?: string;
 }

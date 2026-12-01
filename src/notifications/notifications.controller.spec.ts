@@ -17,7 +17,10 @@ describe('NotificationsController', () => {
     };
     const controller = new NotificationsController(notificationsService as any);
 
-    const dto = { expoPushToken: 'ExponentPushToken[x]', platform: 'ios' as const };
+    const dto = {
+      expoPushToken: 'ExponentPushToken[x]',
+      platform: 'ios' as const,
+    };
     controller.registerExpoPushToken({ user: { id: 'u1' } }, dto);
 
     expect(notificationsService.registerExpoPushToken).toHaveBeenCalledWith(

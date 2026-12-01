@@ -10,6 +10,7 @@ import {
   UseInterceptors,
   BadRequestException,
   ForbiddenException,
+  Req,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -21,6 +22,8 @@ import {
 } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { BanUserDto } from './dto/ban-user.dto';
+import { AuditService } from '../audit/audit.service';
 import { UserEntity } from './entities/user.entity';
 import { OptionalAuth, Session } from '@thallesp/nestjs-better-auth';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -28,11 +31,18 @@ import { diskStorage } from 'multer';
 import { randomUUID } from 'crypto';
 import { extname, join } from 'path';
 import { existsSync, mkdirSync } from 'fs';
+import { ImageOptimizerService } from '../pictures/image-optimizer.service';
+import { ChatGateway } from '../chat/chat.gateway';
 
 @ApiTags('Users')
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly auditService: AuditService,
+    private readonly chatGateway: ChatGateway,
+    private readonly imageOptimizer: ImageOptimizerService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Get all users' })
@@ -51,6 +61,17 @@ export class UsersController {
     return this.usersService.findAll();
   }
 
+  @Get('admin/stats')
+  @ApiOperation({ summary: 'Dashboard stats (admin)' })
+  @ApiResponse({ status: 200, description: 'Aggregate counts' })
+  @ApiResponse({ status: 403, description: 'Forbidden' })
+  getStats(@Session() session) {
+    if (session.user.role !== 'ADMIN') {
+      throw new ForbiddenException('Only admins can view stats');
+    }
+    return this.usersService.getAdminStats();
+  }
+
   @Get('me')
   @ApiOperation({ summary: 'Get the current authenticated user' })
   @ApiResponse({
@@ -63,6 +84,22 @@ export class UsersController {
     return this.usersService.findMe(session.user.id);
   }
 
+  @Get(':id/online')
+  @ApiOperation({ summary: 'Whether the user currently has a live socket connection' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @ApiResponse({ status: 200, description: 'Presence snapshot' })
+  isOnline(@Param('id') id: string) {
+    return { online: this.chatGateway.isUserOnline(id) };
+  }
+
+  @Get(':id/response-time')
+  @ApiOperation({ summary: 'Seller response-time estimate' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @ApiResponse({ status: 200, description: 'Human-readable response time label' })
+  getResponseTime(@Param('id') id: string) {
+    return this.usersService.getResponseTime(id);
+  }
+
   @OptionalAuth()
   @Get(':id')
   @ApiOperation({ summary: 'Get a user by ID' })
@@ -71,6 +108,33 @@ export class UsersController {
   @ApiResponse({ status: 404, description: 'User not found' })
   findOne(@Param('id') id: string) {
     return this.usersService.findOne(id);
+  }
+
+  @Patch('admin/:id')
+  @ApiOperation({ summary: 'Update a user role as admin' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @ApiResponse({ status: 200, description: 'Role updated', type: UserEntity })
+  @ApiResponse({ status: 403, description: 'Forbidden' })
+  async updateRoleAdmin(
+    @Param('id') id: string,
+    @Body() dto: { role?: 'USER' | 'ADMIN' },
+    @Session() session,
+  ) {
+    if (session.user.role !== 'ADMIN') {
+      throw new ForbiddenException('Only admins can update roles');
+    }
+    if (id === session.user.id) {
+      throw new BadRequestException('You cannot change your own role');
+    }
+    const updated = await this.usersService.updateRole(id, dto.role);
+    await this.auditService.record({
+      adminId: session.user.id,
+      action: 'user.role',
+      targetType: 'user',
+      targetId: id,
+      detail: { role: dto.role },
+    });
+    return updated;
   }
 
   @Patch(':id')
@@ -129,7 +193,7 @@ export class UsersController {
     description: 'Avatar uploaded',
     type: UserEntity,
   })
-  uploadAvatar(
+  async uploadAvatar(
     @Param('id') id: string,
     @UploadedFile() file: any,
     @Session() session,
@@ -139,7 +203,13 @@ export class UsersController {
     }
 
     const imageUrl = `/uploads/avatars/${file.filename}`;
-    return this.usersService.uploadAvatar(id, session.user.id, imageUrl);
+
+    const result = await this.usersService.uploadAvatar(id, session.user.id, imageUrl);
+    void this.imageOptimizer.resizeInPlace(
+      join(process.cwd(), 'uploads', 'avatars', file.filename),
+      512,
+    );
+    return result;
   }
 
   @Delete(':id')
@@ -157,11 +227,53 @@ export class UsersController {
   @ApiParam({ name: 'id', description: 'User ID' })
   @ApiResponse({ status: 200, description: 'User deleted', type: UserEntity })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  removeAdmin(@Param('id') id: string, @Session() session) {
+  async removeAdmin(@Param('id') id: string, @Session() session) {
     if (session.user.role !== 'ADMIN') {
       throw new ForbiddenException('Only admins can delete users');
     }
+    if (id === session.user.id) {
+      throw new BadRequestException('You cannot delete your own account here');
+    }
 
-    return this.usersService.remove(id, session.user.id);
+    const result = await this.usersService.remove(id, session.user.id);
+    await this.auditService.record({
+      adminId: session.user.id,
+      action: 'user.delete',
+      targetType: 'user',
+      targetId: id,
+    });
+    return result;
+  }
+
+  @Post('admin/:id/ban')
+  @ApiOperation({ summary: 'Ban a user and archive their listings (admin)' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @ApiResponse({ status: 200, description: 'User banned' })
+  @ApiResponse({ status: 403, description: 'Forbidden' })
+  async ban(
+    @Param('id') id: string,
+    @Body() dto: BanUserDto,
+    @Session() session: any,
+    @Req() req: any,
+  ) {
+    if (session.user.role !== 'ADMIN') {
+      throw new ForbiddenException('Only admins can ban users');
+    }
+    if (id === session.user.id) {
+      throw new BadRequestException('You cannot ban yourself');
+    }
+    return this.usersService.banUser(id, dto.reason, session.user.id, req.headers.cookie);
+  }
+
+  @Post('admin/:id/unban')
+  @ApiOperation({ summary: 'Lift a user ban (admin)' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @ApiResponse({ status: 200, description: 'User unbanned' })
+  @ApiResponse({ status: 403, description: 'Forbidden' })
+  async unban(@Param('id') id: string, @Session() session: any, @Req() req: any) {
+    if (session.user.role !== 'ADMIN') {
+      throw new ForbiddenException('Only admins can unban users');
+    }
+    return this.usersService.unbanUser(id, session.user.id, req.headers.cookie);
   }
 }

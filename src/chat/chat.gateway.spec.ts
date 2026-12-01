@@ -4,6 +4,10 @@ jest.mock('../prisma.service', () => ({
   PrismaService: class PrismaService {},
 }));
 
+jest.mock('@nestjs/event-emitter', () => ({
+  OnEvent: () => () => undefined,
+}));
+
 const mockGetSession = jest.fn();
 
 jest.mock('../../lib/auth', () => ({
@@ -24,6 +28,10 @@ describe('ChatGateway', () => {
       isUserInRoom: jest.fn(),
       getMessageHistory: jest.fn(),
       saveMessage: jest.fn(),
+      markRoomRead: jest.fn().mockResolvedValue(undefined),
+      getUnreadCounts: jest.fn().mockResolvedValue({}),
+      getRoomMembers: jest.fn().mockResolvedValue({ users: [] }),
+      notifyOfflineRecipients: jest.fn().mockResolvedValue(undefined),
     };
 
     gateway = new ChatGateway(chatService);
@@ -59,7 +67,9 @@ describe('ChatGateway', () => {
 
     await gateway.handleConnection(socket);
 
-    expect(socket.emit).toHaveBeenCalledWith('error', { message: 'Unauthorized' });
+    expect(socket.emit).toHaveBeenCalledWith('error', {
+      message: 'Unauthorized',
+    });
     expect(socket.disconnect).toHaveBeenCalledWith(true);
   });
 
@@ -89,6 +99,7 @@ describe('ChatGateway', () => {
 
   it('handleSendMessage should broadcast new messages to room', async () => {
     socket.data.userId = 'u1';
+    chatService.isUserInRoom.mockResolvedValue(true);
     chatService.saveMessage.mockResolvedValue({ id: 'm1' });
 
     const roomEmitter = { emit: jest.fn() };

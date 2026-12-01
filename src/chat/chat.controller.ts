@@ -13,7 +13,11 @@ export class ChatController {
 
   @Post()
   @ApiOperation({ summary: 'Create a chat room for a listing' })
-  @ApiResponse({ status: 201, description: 'Chat room created', type: ChatRoomEntity })
+  @ApiResponse({
+    status: 201,
+    description: 'Chat room created',
+    type: ChatRoomEntity,
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   create(@Body() dto: CreateChatRoomDto, @Session() session) {
     return this.chatService.createRoom(dto.listingId, session.user.id);
@@ -21,7 +25,12 @@ export class ChatController {
 
   @Get()
   @ApiOperation({ summary: 'Get all chat rooms for the current user' })
-  @ApiResponse({ status: 200, description: 'List of chat rooms', type: ChatRoomEntity, isArray: true })
+  @ApiResponse({
+    status: 200,
+    description: 'List of chat rooms',
+    type: ChatRoomEntity,
+    isArray: true,
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   findAll(@Session() session) {
     return this.chatService.getRoomsForUser(session.user.id);
@@ -29,7 +38,12 @@ export class ChatController {
 
   @Get(':id/messages')
   @ApiOperation({ summary: 'Get message history for a chat room' })
-  @ApiResponse({ status: 200, description: 'List of messages', type: MessageEntity, isArray: true })
+  @ApiResponse({
+    status: 200,
+    description: 'List of messages',
+    type: MessageEntity,
+    isArray: true,
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
   findMessages(@Param('id') id: string, @Session() session) {

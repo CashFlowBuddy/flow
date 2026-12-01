@@ -10,6 +10,12 @@ jest.mock('../prisma.service', () => ({
   PrismaService: class PrismaService {},
 }));
 
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class EventEmitter2 {
+    emit = jest.fn();
+  },
+}));
+
 describe('ChatController', () => {
   let controller: ChatController;
   let service: any;

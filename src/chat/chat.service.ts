@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma.service';
 import { randomUUID } from 'crypto';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -8,6 +14,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async createRoom(listingId: string, requestingUserId: string) {
@@ -21,7 +28,9 @@ export class ChatService {
     }
 
     if (listing.userId === requestingUserId) {
-      throw new BadRequestException('You cannot start a chat on your own listing');
+      throw new BadRequestException(
+        'You cannot start a chat on your own listing',
+      );
     }
     const existingRoom = await this.prisma.chatRoom.findFirst({
       where: {
@@ -34,7 +43,20 @@ export class ChatService {
       },
       include: {
         users: { select: { id: true, name: true, image: true } },
-        forListing: { select: { id: true, title: true, url: true } },
+        forListing: {
+          select: {
+            id: true,
+            title: true,
+            url: true,
+            price: true,
+            discountedPrice: true,
+            status: true,
+            pictures: {
+              orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+              select: { id: true, url: true, order: true },
+            },
+          },
+        },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -51,20 +73,37 @@ export class ChatService {
         id: randomUUID(),
         forListingId: listingId,
         users: {
-          connect: [
-            { id: requestingUserId },
-            { id: listing.userId },
-          ],
+          connect: [{ id: requestingUserId }, { id: listing.userId }],
         },
       },
       include: {
         users: { select: { id: true, name: true, image: true } },
-        forListing: { select: { id: true, title: true, url: true } },
+        forListing: {
+          select: {
+            id: true,
+            title: true,
+            url: true,
+            price: true,
+            discountedPrice: true,
+            status: true,
+            pictures: {
+              orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+              select: { id: true, url: true, order: true },
+            },
+          },
+        },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 1,
         },
       },
+    });
+
+    // Let the seller's open chat lists pick up the new conversation live
+    this.eventEmitter.emit('chat.room-created', {
+      room,
+      sellerId: listing.userId,
+      buyerId: requestingUserId,
     });
 
     return { room, existed: false };
@@ -75,7 +114,20 @@ export class ChatService {
       where: { users: { some: { id: userId } } },
       include: {
         users: { select: { id: true, name: true, image: true } },
-        forListing: { select: { id: true, title: true, url: true } },
+        forListing: {
+          select: {
+            id: true,
+            title: true,
+            url: true,
+            price: true,
+            discountedPrice: true,
+            status: true,
+            pictures: {
+              orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+              select: { id: true, url: true, order: true },
+            },
+          },
+        },
         messages: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -90,11 +142,16 @@ export class ChatService {
     });
   }
 
-  async getMessageHistory(chatRoomId: string, userId: string, take   = 50) {
+  async getMessageHistory(chatRoomId: string, userId: string, take = 50) {
     const isUserInRoom = await this.isUserInRoom(chatRoomId, userId);
     if (!isUserInRoom) {
-      throw new ForbiddenException('You are not a participant in this chat room');
+      throw new ForbiddenException(
+        'You are not a participant in this chat room',
+      );
     }
+
+    // Viewing history marks the room as read
+    await this.markRoomRead(chatRoomId, userId);
 
     return this.prisma.message.findMany({
       select: {
@@ -108,6 +165,50 @@ export class ChatService {
     });
   }
 
+  /** Upserts the user's read marker for a room. */
+  async markRoomRead(chatRoomId: string, userId: string) {
+    await this.prisma.lastRead.upsert({
+      where: { userId_chatRoomId: { userId, chatRoomId } },
+      update: { lastReadAt: new Date() },
+      create: { userId, chatRoomId, lastReadAt: new Date() },
+    });
+  }
+
+  /** Unread message counts per room for a user (messages after lastRead, excluding own). */
+  async getUnreadCounts(userId: string): Promise<Record<string, number>> {
+    const memberships = await this.prisma.chatRoom.findMany({
+      where: { users: { some: { id: userId } } },
+      select: {
+        id: true,
+        messages: {
+          where: { byUserId: { not: userId } },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        },
+      },
+    });
+
+    const lastReads = await this.prisma.lastRead.findMany({
+      where: { userId },
+      select: { chatRoomId: true, lastReadAt: true },
+    });
+    const readAt = new Map(
+      lastReads.map((read) => [read.chatRoomId, read.lastReadAt]),
+    );
+
+    const counts: Record<string, number> = {};
+    for (const room of memberships) {
+      const since = readAt.get(room.id);
+      const count = since
+        ? room.messages.filter((m) => m.createdAt > since).length
+        : room.messages.length;
+      if (count > 0) {
+        counts[room.id] = count;
+      }
+    }
+    return counts;
+  }
+
   async saveMessage(chatRoomId: string, byUserId: string, content: string) {
     const message = await this.prisma.message.create({
       data: {
@@ -118,7 +219,8 @@ export class ChatService {
       },
     });
 
-    void this.notificationsService.notifyNewMessageRecipients(chatRoomId, byUserId, content);
+    // Push notifications are handled by the gateway (which knows who is
+    // online / in the room) via notifyOfflineRecipients.
 
     return message;
   }
@@ -131,5 +233,28 @@ export class ChatService {
       },
     });
     return !!room;
+  }
+
+  async getRoomMembers(chatRoomId: string) {
+    return this.prisma.chatRoom.findUnique({
+      where: { id: chatRoomId },
+      select: { users: { select: { id: true, name: true } } },
+    });
+  }
+
+  /** Pushes new-message notifications only to the given (offline) recipients. */
+  async notifyOfflineRecipients(
+    chatRoomId: string,
+    senderUserId: string,
+    content: string,
+    recipientIds: string[],
+  ) {
+    if (recipientIds.length === 0) return;
+    return this.notificationsService.notifyNewMessageRecipients(
+      chatRoomId,
+      senderUserId,
+      content,
+      recipientIds,
+    );
   }
 }

@@ -9,10 +9,17 @@ jest.mock('../prisma.service', () => ({
   PrismaService: class PrismaService {},
 }));
 
+jest.mock('@nestjs/event-emitter', () => ({
+  EventEmitter2: class EventEmitter2 {
+    emit = jest.fn();
+  },
+}));
+
 describe('ChatService', () => {
   let service: ChatService;
   let prisma: any;
   let notificationsService: any;
+  let eventEmitter: any;
 
   beforeEach(() => {
     prisma = {
@@ -23,10 +30,15 @@ describe('ChatService', () => {
         findFirst: jest.fn(),
         create: jest.fn(),
         findMany: jest.fn(),
+        findUnique: jest.fn(),
       },
       message: {
         findMany: jest.fn(),
         create: jest.fn(),
+      },
+      lastRead: {
+        upsert: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
 
@@ -34,7 +46,11 @@ describe('ChatService', () => {
       notifyNewMessageRecipients: jest.fn(),
     };
 
-    service = new ChatService(prisma, notificationsService);
+    eventEmitter = {
+      emit: jest.fn(),
+    };
+
+    service = new ChatService(prisma, notificationsService, eventEmitter);
   });
 
   it('createRoom should throw when listing does not exist', async () => {
@@ -76,22 +92,20 @@ describe('ChatService', () => {
   it('getMessageHistory should throw when user is not in room', async () => {
     jest.spyOn(service, 'isUserInRoom').mockResolvedValue(false);
 
-    await expect(service.getMessageHistory('room-1', 'u1')).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
+    await expect(
+      service.getMessageHistory('room-1', 'u1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('saveMessage should persist and trigger async notification', async () => {
+  it('saveMessage should persist without notifying directly (gateway handles push)', async () => {
     prisma.message.create.mockResolvedValue({ id: 'm1' });
 
     const result = await service.saveMessage('room-1', 'u1', 'hello');
 
     expect(result).toEqual({ id: 'm1' });
-    expect(notificationsService.notifyNewMessageRecipients).toHaveBeenCalledWith(
-      'room-1',
-      'u1',
-      'hello',
-    );
+    expect(
+      notificationsService.notifyNewMessageRecipients,
+    ).not.toHaveBeenCalled();
   });
 
   it('isUserInRoom should return false when query misses room', async () => {

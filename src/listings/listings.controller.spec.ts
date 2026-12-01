@@ -39,11 +39,28 @@ describe('ListingsController', () => {
   });
 
   it('findAll should pass query params', () => {
-    controller.findAll('CARS', 'bmw');
+    controller.findAll(
+      'electronics',
+      'phones',
+      'bmw',
+      'price_asc',
+      '100',
+      '500',
+      '2',
+      '10',
+    );
 
-    expect(service.findAll).toHaveBeenCalledWith('CARS', 'bmw');
+    expect(service.findAll).toHaveBeenCalledWith({
+      category: 'electronics',
+      subcategory: 'phones',
+      search: 'bmw',
+      sort: 'price_asc',
+      minPrice: 100,
+      maxPrice: 500,
+      page: 2,
+      pageSize: 10,
+    });
   });
-
   it('findAllAdmin should infer admin flag from session', () => {
     controller.findAllAdmin('PENDING', { user: { role: 'ADMIN' } });
 

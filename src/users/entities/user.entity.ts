@@ -18,7 +18,10 @@ export class UserEntity {
   @ApiProperty({ example: false })
   emailVerified: boolean;
 
-  @ApiPropertyOptional({ example: 'https://example.com/avatar.jpg', nullable: true })
+  @ApiPropertyOptional({
+    example: 'https://example.com/avatar.jpg',
+    nullable: true,
+  })
   image: string | null;
 
   @ApiProperty({ enum: Role, example: Role.USER })

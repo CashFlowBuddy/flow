@@ -24,6 +24,36 @@ enum DevicePlatform {
   ANDROID
 }
 
+enum ReportTarget {
+  LISTING
+  USER
+  CHAT
+}
+
+enum ReportStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
+enum ReportReasonCategory {
+  SCAM
+  PROHIBITED_ITEM
+  WRONG_CATEGORY
+  SPAM
+  HARASSMENT
+  OFF_PLATFORM_PAYMENT
+  OTHER
+}
+
+enum OfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+  COUNTERED
+}
+
 model User {
   id            String    @id
   name          String    @db.Text
@@ -40,6 +70,18 @@ model User {
   messages      Message[]
   expoPushTokens ExpoPushToken[]
   savedListings Listing[]  @relation("SavedListings")
+  lastReads     LastRead[]
+
+  /// Admin plugin ban fields
+  banned     Boolean   @default(false)
+  banReason  String?   @db.Text
+  banExpires DateTime?
+
+  reportsMade    Report[] @relation("ReportReporter")
+  reportsResolved Report[] @relation("ReportResolver")
+  offersMade     Offer[]  @relation("OfferBuyer")
+  offersCountered Offer[] @relation("OfferCounterer")
+  adminActions   AdminAction[] @relation("AdminActor")
 
   @@unique([email])
   @@map("user")
@@ -118,12 +160,45 @@ enum CategoryEnum {
   OTHER
 }
 
+model Category {
+  id            String         @id @default(cuid())
+  slug          String         @unique
+  label         String         @db.Text
+  order         Int            @default(0)
+  active        Boolean        @default(true)
+  subcategories Subcategory[]
+  listings      Listing[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("category")
+}
+
+model Subcategory {
+  id         String   @id @default(cuid())
+  slug       String   @unique
+  label      String   @db.Text
+  order      Int      @default(0)
+  active     Boolean  @default(true)
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  listings   Listing[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([categoryId])
+  @@map("subcategory")
+}
+
 enum StatusEnum {
   AVAILABLE
   PENDING
   FROZEN
   SOLD
   ARCHIVED
+  DRAFT
 }
 
 model Listing {
@@ -132,16 +207,38 @@ model Listing {
   url         String   @db.Text
   description String   @db.Text
   status      StatusEnum @default(PENDING)
-  category    CategoryEnum
-  pictures    Picture[]
+  categoryId  String?
+  category    Category?  @relation(fields: [categoryId], references: [id])
+  subcategoryId String?
+  subcategory Subcategory? @relation(fields: [subcategoryId], references: [id])
+  /// Legacy enum column, kept for the seed backfill. Never written by the app.
+  /// @map keeps the original column name so db push never renames/drops it.
+  legacyCategory CategoryEnum? @map("category")
+  /// Optional admin note explaining why a listing was archived/disapproved.
+  statusReason String?   @db.Text
+  /// Number of times the listing detail page has been viewed.
+  viewCount   Int      @default(0)
+  /// The single source of truth for the asking price.
   price       Float
+  /// The price before the most recent drop, kept only so the UI can show a
+  /// "was" strikethrough. Null when the price never dropped or was raised.
+  previousPrice Float?
+  /// When the price last changed.
+  priceChangedAt DateTime?
+  /// DEPRECATED: old dual-price model. Kept for the Expo client; never
+  /// written anymore and always null after the seed migration.
   discountedPrice Float?
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   chatRooms   ChatRoom[]
+  pictures    Picture[]
   savedBy     User[]   @relation("SavedListings")
+  offers      Offer[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([categoryId])
+  @@index([subcategoryId])
 }
 
 model Picture {
@@ -149,6 +246,8 @@ model Picture {
   url       String   @db.Text
   listingId String
   listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  /// Display order within the listing (0 = cover).
+  order     Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -162,6 +261,8 @@ model ChatRoom {
   forListingId String
   forListing   Listing  @relation(fields: [forListingId], references: [id], onDelete: Cascade)
   messages  Message[]
+  lastReads LastRead[]
+  offers    Offer[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -177,4 +278,85 @@ model Message {
   updatedAt DateTime @updatedAt
 
   @@index([chatRoomId])
+}
+
+/// Tracks when a user last read a chat room, for unread badges.
+model LastRead {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatRoomId String
+  chatRoom   ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  lastReadAt DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, chatRoomId])
+  @@index([chatRoomId])
+  @@map("last_read")
+}
+
+/// A user-submitted abuse report about a listing, user, or chat.
+model Report {
+  id           String       @id @default(cuid())
+  targetType   ReportTarget
+  targetId     String
+  reportedById String
+  reportedBy   User         @relation("ReportReporter", fields: [reportedById], references: [id], onDelete: Cascade)
+  reason       String       @db.Text
+  reasonCategory ReportReasonCategory @default(OTHER)
+  status       ReportStatus @default(OPEN)
+  actionNote   String?      @db.Text
+  resolvedById String?
+  resolvedBy   User?        @relation("ReportResolver", fields: [resolvedById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([targetType, targetId])
+  @@map("report")
+}
+
+/// A buyer's price offer on a listing, negotiated inside its chat room.
+/// A seller's counteroffer is a new Offer row for the same buyer, with
+/// `counteredById` pointing at the seller (the buyer then accepts/declines it).
+model Offer {
+  id          String      @id @default(cuid())
+  chatRoomId  String
+  chatRoom    ChatRoom    @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  listingId   String
+  listing     Listing     @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  buyerId     String
+  buyer       User        @relation("OfferBuyer", fields: [buyerId], references: [id], onDelete: Cascade)
+  amount      Float
+  status      OfferStatus @default(PENDING)
+  respondedAt DateTime?
+  counteredById String?
+  counteredBy   User?   @relation("OfferCounterer", fields: [counteredById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([chatRoomId])
+  @@index([listingId, buyerId, status])
+  @@map("offer")
+}
+
+/// Immutable trail of administrative actions.
+model AdminAction {
+  id         String @id @default(cuid())
+  adminId    String
+  admin      User   @relation("AdminActor", fields: [adminId], references: [id], onDelete: Cascade)
+  action     String
+  targetType String
+  targetId   String
+  detail     String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@map("admin_action")
 }

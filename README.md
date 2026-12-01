@@ -35,7 +35,7 @@ Required/important variables:
 
 - `DATABASE_URL` (MariaDB connection string)
 - `BETTER_AUTH_SECRET`
-- `BETTER_AUTH_URL` (for example `http://localhost:3000`)
+- `BETTER_AUTH_URL` (for example `http://localhost:3001`)
 - `GITHUB_CLIENT_ID`
 - `GITHUB_CLIENT_SECRET`
 - `CORS_ORIGIN` (comma-separated list)
@@ -47,12 +47,12 @@ Example:
 ```env
 DATABASE_URL=mysql://flow:flow@localhost:3306/flow
 BETTER_AUTH_SECRET=replace-me
-BETTER_AUTH_URL=http://localhost:3000
+BETTER_AUTH_URL=http://localhost:3001
 GITHUB_CLIENT_ID=replace-me
 GITHUB_CLIENT_SECRET=replace-me
-CORS_ORIGIN=http://localhost:3001
+CORS_ORIGIN=http://localhost:3000
 COOKIE_DOMAIN=localhost
-PORT=3000
+PORT=3001
 ```
 
 ## Local development
@@ -82,7 +82,24 @@ pnpm prisma db push
 pnpm run start:dev
 ```
 
-The API will run on `http://localhost:3000` by default.
+The API will run on `http://localhost:3001` by default.
+
+> Note: `generated/prisma` (the generated Prisma client) is gitignored — run
+> `pnpm prisma generate` after cloning or the build will fail with missing imports.
+
+### Migrating to admin-managed categories
+
+Categories and subcategories are database rows managed from the admin dashboard
+(not a hardcoded enum). To deploy on an existing database with listings:
+
+```bash
+pnpm prisma db push        # adds category/subcategory tables + nullable columns
+pnpm prisma db seed        # seeds categories from the legacy enum values and
+                           # backfills listing.categoryId from the old column
+```
+
+The legacy `legacyCategory` column stays in place (optional, never written) and
+can be dropped in a later cleanup once the seed has run everywhere.
 
 ## Run with Docker Compose
 
