@@ -46,6 +46,7 @@ export class ChatService {
         forListing: {
           select: {
             id: true,
+            userId: true,
             title: true,
             url: true,
             price: true,
@@ -81,6 +82,7 @@ export class ChatService {
         forListing: {
           select: {
             id: true,
+            userId: true,
             title: true,
             url: true,
             price: true,
@@ -112,11 +114,13 @@ export class ChatService {
   async getRoomsForUser(userId: string) {
     const rooms = await this.prisma.chatRoom.findMany({
       where: { users: { some: { id: userId } } },
+      take: 200,
       include: {
         users: { select: { id: true, name: true, image: true } },
         forListing: {
           select: {
             id: true,
+            userId: true,
             title: true,
             url: true,
             price: true,
@@ -142,7 +146,15 @@ export class ChatService {
     });
   }
 
-  async getMessageHistory(chatRoomId: string, userId: string, take = 50) {
+  /**
+   * Cursor-paginated message history: returns the latest `limit` messages
+   * before `before` (ISO date), oldest-first, plus whether more exist.
+   */
+  async getMessageHistory(
+    chatRoomId: string,
+    userId: string,
+    opts?: { before?: string; limit?: number },
+  ) {
     const isUserInRoom = await this.isUserInRoom(chatRoomId, userId);
     if (!isUserInRoom) {
       throw new ForbiddenException(
@@ -153,16 +165,30 @@ export class ChatService {
     // Viewing history marks the room as read
     await this.markRoomRead(chatRoomId, userId);
 
-    return this.prisma.message.findMany({
+    const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 100);
+    const messages = await this.prisma.message.findMany({
       select: {
+        id: true,
         byUserId: true,
         content: true,
         createdAt: true,
       },
-      where: { chatRoomId },
-      orderBy: { createdAt: 'asc' },
-      take,
+      where: {
+        chatRoomId,
+        ...(opts?.before ? { createdAt: { lt: new Date(opts.before) } } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit + 1,
     });
+
+    const hasMore = messages.length > limit;
+    const page = messages.slice(0, limit).reverse();
+
+    return {
+      messages: page,
+      hasMore,
+      oldestCursor: page[0]?.createdAt?.toISOString() ?? null,
+    };
   }
 
   /** Upserts the user's read marker for a room. */

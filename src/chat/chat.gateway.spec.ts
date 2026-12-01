@@ -89,7 +89,11 @@ describe('ChatGateway', () => {
     socket.data.userId = 'u1';
     socket.data.userName = 'Alice';
     chatService.isUserInRoom.mockResolvedValue(true);
-    chatService.getMessageHistory.mockResolvedValue([{ id: 'm1' }]);
+    chatService.getMessageHistory.mockResolvedValue({
+      messages: [{ id: 'm1' }],
+      hasMore: false,
+      oldestCursor: null,
+    });
 
     await gateway.handleJoinRoom(socket, { chatRoomId: 'room-1' });
 

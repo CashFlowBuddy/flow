@@ -183,7 +183,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       dto.chatRoomId,
       userId,
     );
-    client.emit('messageHistory', history);
+    client.emit('messageHistory', history.messages);
     client.emit('unreadCounts', {
       ...(await this.chatService.getUnreadCounts(userId)),
       [dto.chatRoomId]: 0,

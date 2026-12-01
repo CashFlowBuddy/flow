@@ -42,9 +42,17 @@ describe('ChatController', () => {
     expect(service.getRoomsForUser).toHaveBeenCalledWith('u1');
   });
 
-  it('findMessages should call service with room and user id', () => {
-    controller.findMessages('room-1', { user: { id: 'u1' } });
+  it('findMessages should call service with room, user id and pagination opts', () => {
+    controller.findMessages(
+      'room-1',
+      { user: { id: 'u1' } },
+      '2024-01-01T00:00:00.000Z',
+      '25',
+    );
 
-    expect(service.getMessageHistory).toHaveBeenCalledWith('room-1', 'u1');
+    expect(service.getMessageHistory).toHaveBeenCalledWith('room-1', 'u1', {
+      before: '2024-01-01T00:00:00.000Z',
+      limit: 25,
+    });
   });
 });

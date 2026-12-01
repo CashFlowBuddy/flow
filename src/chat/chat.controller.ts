@@ -1,5 +1,5 @@
-import { Controller, Post, Get, Body, Param } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { Controller, Post, Get, Body, Param, Query } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { ChatService } from './chat.service';
 import { CreateChatRoomDto } from './dto/create-chat-room.dto';
 import { ChatRoomEntity } from './entities/chat-room.entity';
@@ -37,16 +37,21 @@ export class ChatController {
   }
 
   @Get(':id/messages')
-  @ApiOperation({ summary: 'Get message history for a chat room' })
-  @ApiResponse({
-    status: 200,
-    description: 'List of messages',
-    type: MessageEntity,
-    isArray: true,
-  })
+  @ApiOperation({ summary: 'Cursor-paginated message history for a chat room' })
+  @ApiQuery({ name: 'before', required: false, description: 'ISO date cursor — fetch messages older than this' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiResponse({ status: 200, description: 'Messages (oldest-first) + hasMore' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: 'Forbidden' })
-  findMessages(@Param('id') id: string, @Session() session) {
-    return this.chatService.getMessageHistory(id, session.user.id);
+  findMessages(
+    @Param('id') id: string,
+    @Session() session,
+    @Query('before') before?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.chatService.getMessageHistory(id, session.user.id, {
+      before,
+      limit: limit ? Number(limit) : undefined,
+    });
   }
 }
