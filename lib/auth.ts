@@ -54,11 +54,7 @@ export const auth = betterAuth({
     enabled: true,
   },
   advanced: {
-    cookie: {
-      session_token: {
-        name: "cashflow_session_token",
-      },
-    },
+    cookiePrefix: "flow_",
     crossSubDomainCookies: {
       enabled: true,
       domain: process.env.COOKIE_DOMAIN ?? "localhost",
