@@ -1,9 +1,13 @@
 # syntax=docker/dockerfile:1
-# Multi-stage build: deps are cached, the runtime image carries prod deps only.
+# Multi-stage build: deps are cached, and the runtime image is built from a
+# clean production-dependency stage so no build-only packages are shipped.
 
-FROM node:22 AS base
+FROM node:22-alpine AS base
 WORKDIR /usr/src/app
-RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
+# openssl is needed by Prisma's schema/CLI engine on Alpine (musl).
+RUN apk add --no-cache openssl \
+ && corepack enable \
+ && corepack prepare pnpm@10.33.0 --activate
 
 # ── deps: only rebuilds when the lockfile changes; store is cache-mounted ──
 FROM base AS deps
@@ -19,20 +23,38 @@ COPY . .
 RUN pnpm prisma generate \
   && pnpm run build
 
-# ── runtime: derived FROM deps so the store is fully populated; ──
-# ── then swap node_modules for prod-only dependencies ──
-FROM deps AS runner
-ENV NODE_ENV=production
-RUN rm -rf node_modules
+# ── production deps in a clean stage ──
+# Do NOT derive the runner from `deps`: deleting node_modules in a later layer
+# does not shrink the image, the dev tree would stay in a lower layer.
+FROM base AS prod-deps
+COPY package.json pnpm-lock.yaml .npmrc* ./
+
+# The Prisma CLI is a dev tool, but better-auth declares it as an optional
+# peer, so pnpm pulls it back in even with --prod. Remove it from the manifest
+# used for this stage and re-resolve; the runtime app never imports the CLI.
+RUN node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));delete p.devDependencies.prisma;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile --offline --prod
+    pnpm install --lockfile-only --config.auto-install-peers=false
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm fetch --prod
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --offline --prod --ignore-scripts --config.auto-install-peers=false
 
-COPY --from=build /usr/src/app/dist ./dist
-COPY --from=build /usr/src/app/prisma ./prisma
-COPY --from=build /usr/src/app/prisma.config.ts ./prisma.config.ts
+# ── runtime: production deps + compiled output only ──
+FROM node:22-alpine AS runner
+WORKDIR /usr/src/app
+ENV NODE_ENV=production
 
-RUN mkdir -p uploads
+RUN addgroup -S app && adduser -S app -G app \
+ && mkdir -p uploads \
+ && chown -R app:app /usr/src/app
+
+COPY --from=prod-deps --chown=app:app /usr/src/app/node_modules ./node_modules
+COPY --from=build --chown=app:app /usr/src/app/dist ./dist
+
+USER app
 EXPOSE 3000
 
-# db push (additive schema sync), idempotent seed, then start
-CMD ["sh", "-c", "pnpm prisma db push && node dist/prisma/seed.js && node dist/src/main"]
+# Schema sync and seeding run in the one-shot `migrate` compose service.
+CMD ["node", "dist/src/main"]

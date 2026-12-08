@@ -19,6 +19,22 @@ services:
       retries: 20
       start_period: 20s
 
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build
+    container_name: flow-migrate
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://${DB_USER:-flow}:${DB_PASSWORD:-flow}@db:3306/${DB_NAME:-flow}
+    env_file:
+      - .env
+    command: ["sh", "-c", "pnpm prisma db push && node dist/prisma/seed.js"]
+
   api:
     build:
       context: .
@@ -28,6 +44,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       PORT: 3000
       DATABASE_URL: mysql://${DB_USER:-flow}:${DB_PASSWORD:-flow}@db:3306/${DB_NAME:-flow}

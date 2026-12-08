@@ -80,9 +80,6 @@ importers:
       multer:
         specifier: ^2.5.0
         version: 2.5.0
-      prisma:
-        specifier: 7.10.1
-        version: 7.10.1(@types/node@22.19.7)(@types/react@19.2.10)(magicast@0.5.5)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3)
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -150,6 +147,9 @@ importers:
       prettier:
         specifier: ^3.4.2
         version: 3.8.1
+      prisma:
+        specifier: 7.10.1
+        version: 7.10.1(@types/node@22.19.7)(@types/react@19.2.10)(magicast@0.5.5)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3)
       source-map-support:
         specifier: ^0.5.21
         version: 0.5.21
