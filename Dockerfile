@@ -2,7 +2,7 @@
 # Multi-stage build: deps are cached, and the runtime image is built from a
 # clean production-dependency stage so no build-only packages are shipped.
 
-FROM node:22-alpine AS base
+FROM node:22.23.5-alpine3.25 AS base
 WORKDIR /usr/src/app
 # openssl is needed by Prisma's schema/CLI engine on Alpine (musl).
 RUN apk add --no-cache openssl \
@@ -42,7 +42,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --offline --prod --ignore-scripts --config.auto-install-peers=false
 
 # ── runtime: production deps + compiled output only ──
-FROM node:22-alpine AS runner
+FROM node:22.23.5-alpine3.25 AS runner
 WORKDIR /usr/src/app
 ENV NODE_ENV=production
 
